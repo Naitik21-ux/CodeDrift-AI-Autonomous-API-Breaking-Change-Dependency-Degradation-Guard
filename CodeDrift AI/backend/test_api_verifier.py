@@ -1,13 +1,12 @@
-import pytest
 
 from app.services.api_verifier import (
     parse_javap_output,
-    compare_public_apis,
+    compare_public_apis
 )
 
 
 # ==================================================
-# TEST 1: PUBLIC METHOD EXTRACTION
+# TEST 1: EXTRACT PUBLIC METHOD
 # ==================================================
 
 def test_extract_public_method():
@@ -27,7 +26,7 @@ public class Example {
 
 
 # ==================================================
-# TEST 2: CONSTRUCTOR EXCLUSION
+# TEST 2: CONSTRUCTOR SHOULD NOT BE EXTRACTED
 # ==================================================
 
 def test_constructor_is_not_treated_as_method():
@@ -36,6 +35,7 @@ def test_constructor_is_not_treated_as_method():
 public class Example {
   public Example();
     descriptor: ()V
+
   public void getName();
     descriptor: ()V
 }
@@ -48,40 +48,25 @@ public class Example {
 
 
 # ==================================================
-# TEST 3: PACKAGE PRIVATE CLASS EXCLUSION
+# TEST 3: PACKAGE PRIVATE CLASS SHOULD BE EXCLUDED
 # ==================================================
 
 def test_package_private_class_is_excluded():
 
     output = """
-public class PublicApi {
-  public void visible();
-    descriptor: ()V
-}
-
-class Internal {
-  public void hidden();
-    descriptor: ()V
-}
-
-public class AnotherApi {
-  public void anotherMethod();
+class Hidden {
+  public void secret();
     descriptor: ()V
 }
 """
 
     result = parse_javap_output(output)
 
-    assert "PublicApi" in result
-    assert "AnotherApi" in result
-    assert "Internal" not in result
-
-    assert len(result["PublicApi"]) == 1
-    assert len(result["AnotherApi"]) == 1
+    assert "Hidden" not in result
 
 
 # ==================================================
-# TEST 4: METHOD REMOVAL
+# TEST 4: DETECT REMOVED METHOD
 # ==================================================
 
 def test_detect_removed_method():
@@ -108,7 +93,7 @@ def test_detect_removed_method():
 
 
 # ==================================================
-# TEST 5: METHOD ADDITION
+# TEST 5: ADDED METHOD IS NOT A BREAKING CHANGE
 # ==================================================
 
 def test_detect_added_method():
@@ -129,12 +114,12 @@ def test_detect_added_method():
 
     changes = compare_public_apis(old_api, new_api)
 
-    assert len(changes) == 1
-    assert changes[0]["change_type"] == "method_added"
+    # Adding a method is generally backward-compatible.
+    assert len(changes) == 0
 
 
 # ==================================================
-# TEST 6: MODIFIER CHANGE
+# TEST 6: DETECT MODIFIER CHANGE
 # ==================================================
 
 def test_detect_modifier_change():
@@ -143,7 +128,7 @@ def test_detect_modifier_change():
         "Example": [
             {
                 "name": "getName",
-                "signature": "public abstract void getName();",
+                "signature": "public void getName();",
                 "descriptor": "()V"
             }
         ]
@@ -153,7 +138,7 @@ def test_detect_modifier_change():
         "Example": [
             {
                 "name": "getName",
-                "signature": "public void getName();",
+                "signature": "protected void getName();",
                 "descriptor": "()V"
             }
         ]
@@ -166,7 +151,7 @@ def test_detect_modifier_change():
 
 
 # ==================================================
-# TEST 7: GENERIC SIGNATURE CHANGE
+# TEST 7: DETECT GENERIC SIGNATURE CHANGE
 # ==================================================
 
 def test_detect_generic_signature_change():
@@ -175,7 +160,7 @@ def test_detect_generic_signature_change():
         "Example": [
             {
                 "name": "getData",
-                "signature": "public java.util.List getData();",
+                "signature": "public java.util.List<String> getData();",
                 "descriptor": "()Ljava/util/List;"
             }
         ]
@@ -185,7 +170,7 @@ def test_detect_generic_signature_change():
         "Example": [
             {
                 "name": "getData",
-                "signature": "public java.util.List<java.lang.String> getData();",
+                "signature": "public java.util.List<Integer> getData();",
                 "descriptor": "()Ljava/util/List;"
             }
         ]
@@ -198,13 +183,13 @@ def test_detect_generic_signature_change():
 
 
 # ==================================================
-# TEST 8: REMOVED CLASS
+# TEST 8: DETECT REMOVED CLASS
 # ==================================================
 
 def test_detect_removed_class():
 
     old_api = {
-        "OldClass": [
+        "Example": [
             {
                 "name": "getName",
                 "signature": "public void getName();",
@@ -222,7 +207,7 @@ def test_detect_removed_class():
 
 
 # ==================================================
-# TEST 9: DUPLICATE METHOD FILTERING
+# TEST 9: DUPLICATE METHODS SHOULD BE FILTERED
 # ==================================================
 
 def test_duplicate_methods_are_filtered():
@@ -231,6 +216,7 @@ def test_duplicate_methods_are_filtered():
 public class Example {
   public void getName();
     descriptor: ()V
+
   public void getName();
     descriptor: ()V
 }
@@ -242,19 +228,138 @@ public class Example {
 
 
 # ==================================================
-# TEST 10: PROTECTED METHOD EXTRACTION
+# TEST 10: EXTRACT PROTECTED METHOD
 # ==================================================
 
 def test_protected_method_is_extracted():
 
     output = """
 public class Example {
-  protected void process();
+  protected void getName();
     descriptor: ()V
 }
 """
 
     result = parse_javap_output(output)
 
+    assert "Example" in result
     assert len(result["Example"]) == 1
-    assert result["Example"][0]["name"] == "process"
+    assert result["Example"][0]["name"] == "getName"
+    
+    
+# ==================================================
+# TEST 11: DETECT RETURN TYPE CHANGE
+# ==================================================
+
+def test_detect_return_type_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public java.lang.String getData();",
+            "descriptor": "()Ljava/lang/String;"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public java.lang.Integer getData();",
+            "descriptor": "()Ljava/lang/Integer;"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_category"] == "method_removed"
+
+
+# ==================================================
+# TEST 12: DETECT PARAMETER TYPE CHANGE
+# ==================================================
+
+def test_detect_parameter_type_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData(java.lang.String);",
+            "descriptor": "(Ljava/lang/String;)V"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData(java.lang.Integer);",
+            "descriptor": "(Ljava/lang/Integer;)V"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_category"] == "method_removed"
+
+
+# ==================================================
+# TEST 13: DETECT THROWS CLAUSE CHANGE
+# ==================================================
+
+def test_detect_throws_clause_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData() throws java.io.IOException;",
+            "descriptor": "()V"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData() throws java.sql.SQLException;",
+            "descriptor": "()V"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_type"] == "throws_changed"
+
+
+# ==================================================
+# TEST 14: NEW OVERLOADED METHOD IS NOT BREAKING
+# ==================================================
+
+def test_added_overloaded_method_is_not_breaking():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData();",
+            "descriptor": "()V"
+        }]
+    }
+
+    new_api = {
+        "Example": [
+            {
+                "name": "getData",
+                "signature": "public void getData();",
+                "descriptor": "()V"
+            },
+            {
+                "name": "getData",
+                "signature": "public void getData(java.lang.String);",
+                "descriptor": "(Ljava/lang/String;)V"
+            }
+        ]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 0

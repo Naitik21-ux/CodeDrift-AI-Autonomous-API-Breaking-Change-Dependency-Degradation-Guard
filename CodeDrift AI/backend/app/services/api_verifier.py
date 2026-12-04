@@ -44,7 +44,6 @@ def download_maven_artifact(group_id, artifact_id, version):
             "Group ID, Artifact ID and version are required."
         )
 
-    # Validate Maven coordinates
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", group_id):
         raise ApiVerificationError("Invalid Maven group ID.")
 
@@ -196,6 +195,10 @@ METHOD_MODIFIERS = {
 }
 
 
+# ==================================================
+# PARSE METHOD SIGNATURE
+# ==================================================
+
 def parse_method_signature(signature):
     """
     Separate method modifiers, declaration and throws clause.
@@ -233,14 +236,15 @@ def parse_method_signature(signature):
     }
 
 
+# ==================================================
+# PARSE JAVAP OUTPUT
+# ==================================================
+
 def parse_javap_output(output):
     """
     Parse javap -protected -s output.
 
-    Only public/protected classes and their public/protected
-    methods are considered part of the accessible API.
-
-    Package-private classes reset the current parser state.
+    Only public/protected classes and methods are included.
     """
 
     public_api = {}
@@ -265,9 +269,7 @@ def parse_javap_output(output):
         if not line:
             continue
 
-        # ------------------------------------------
-        # DETECT EVERY CLASS DECLARATION
-        # ------------------------------------------
+        # Detect class declaration
 
         class_match = CLASS_DECLARATION_PATTERN.match(line)
 
@@ -282,11 +284,6 @@ def parse_javap_output(output):
             class_name = class_match.group("name")
 
             pending_method = None
-
-            # IMPORTANT:
-            # Reset state even for package-private classes.
-            # This prevents methods from being assigned
-            # to the previous public class.
 
             if "public" in modifiers or "protected" in modifiers:
 
@@ -303,14 +300,13 @@ def parse_javap_output(output):
         if current_class is None:
             continue
 
-        # ------------------------------------------
-        # DETECT METHOD DECLARATIONS
-        # ------------------------------------------
+        # Detect method declaration
 
         if (
             line.endswith(";")
             and "(" in line
             and ")" in line
+            and not line.startswith("descriptor:")
         ):
 
             match = METHOD_NAME_PATTERN.search(line)
@@ -321,20 +317,21 @@ def parse_javap_output(output):
 
             method_name = match.group(1)
 
-            # Ignore constructors
             binary_class_name = current_class.split(".")[-1]
 
             simple_class_name = binary_class_name.split("$")[-1]
 
-            if method_name in (binary_class_name, simple_class_name):
+            # Ignore constructors
+
+            if method_name in (
+                binary_class_name,
+                simple_class_name
+            ):
 
                 pending_method = None
                 continue
 
             parsed_signature = parse_method_signature(line)
-
-            # Only public and protected methods
-            # are part of the accessible API.
 
             method_modifiers = set(
                 parsed_signature["modifiers"]
@@ -356,9 +353,7 @@ def parse_javap_output(output):
 
             continue
 
-        # ------------------------------------------
-        # DETECT JVM DESCRIPTOR
-        # ------------------------------------------
+        # Detect JVM descriptor
 
         if line.startswith("descriptor:") and pending_method:
 
@@ -374,7 +369,6 @@ def parse_javap_output(output):
                 descriptor
             )
 
-            # Deduplicate identical methods
             methods[method_key] = pending_method
 
             pending_method = None
@@ -390,13 +384,7 @@ def parse_javap_output(output):
 
 def extract_public_api(jar_path):
     """
-    Extract public/protected methods from accessible classes.
-
-    Uses:
-        javap -protected -s
-
-    -protected: Shows public and protected members.
-    -s: Shows JVM descriptors.
+    Extract public/protected methods using javap.
     """
 
     javap_path = shutil.which("javap")
@@ -410,6 +398,7 @@ def extract_public_api(jar_path):
     classes = get_jar_classes(jar_path)
 
     if not classes:
+
         raise ApiVerificationError(
             "No Java classes found in the JAR."
         )
@@ -432,7 +421,6 @@ def extract_public_api(jar_path):
             timeout=JAVAP_TIMEOUT
         )
 
-    # Process classes in batches
     for start in range(0, len(classes), BATCH_SIZE):
 
         batch = classes[start:start + BATCH_SIZE]
@@ -443,13 +431,14 @@ def extract_public_api(jar_path):
 
             if result.returncode == 0:
 
-                parsed = parse_javap_output(result.stdout)
+                parsed = parse_javap_output(
+                    result.stdout
+                )
 
                 public_api.update(parsed)
 
             else:
 
-                # If a batch fails, retry individual classes.
                 print(
                     f"Warning: javap batch failed at {start}. "
                     "Retrying classes individually."
@@ -483,7 +472,6 @@ def extract_public_api(jar_path):
                 f"Warning: javap timed out for batch starting at {start}"
             )
 
-            # Retry individually after batch timeout
             for class_name in batch:
 
                 try:
@@ -527,27 +515,21 @@ def extract_public_api(jar_path):
 
 def classify_signature_change(old_signature, new_signature):
     """
-    Identify whether a signature difference is caused by:
-
-    1. Modifier changes
-    2. Throws clause changes
-    3. Generic/type signature changes
+    Identify modifier, throws and generic signature changes.
     """
 
     old_parts = parse_method_signature(old_signature)
+
     new_parts = parse_method_signature(new_signature)
 
-    # Modifier difference
     if old_parts["modifiers"] != new_parts["modifiers"]:
 
         return "modifier_changed"
 
-    # Checked exception declaration difference
     if old_parts["throws"] != new_parts["throws"]:
 
         return "throws_changed"
 
-    # Generic/type declaration difference
     if old_parts["declaration"] != new_parts["declaration"]:
 
         return "generic_signature_changed"
@@ -561,19 +543,17 @@ def classify_signature_change(old_signature, new_signature):
 
 def compare_public_apis(old_api, new_api):
     """
-    Compare old and new public APIs using JVM descriptors.
+    Compare old and new public APIs.
 
-    Detects:
+    Detects potential breaking changes:
 
     1. Removed classes
     2. Removed methods
-    3. Added methods
-    4. Modifier changes
-    5. Throws clause changes
-    6. Generic signature changes
+    3. Modifier changes
+    4. Throws clause changes
+    5. Generic/type signature changes
 
-    JVM descriptors are used to avoid treating generic-only
-    changes as removed methods.
+    Added methods are not reported as breaking changes.
     """
 
     breaking_changes = []
@@ -592,13 +572,14 @@ def compare_public_apis(old_api, new_api):
 
                 "change_type": "class_removed",
 
+                "change_category": "class_removed",
+
                 "source_type": "api_comparison",
 
                 "verified": True
 
             })
 
-            # No need to report every method separately
             continue
 
         new_methods = new_api[class_name]
@@ -620,8 +601,6 @@ def compare_public_apis(old_api, new_api):
 
         }
 
-        old_method_keys = set()
-
         # ------------------------------------------
         # COMPARE OLD METHODS
         # ------------------------------------------
@@ -639,8 +618,6 @@ def compare_public_apis(old_api, new_api):
                 old_name,
                 old_descriptor
             )
-
-            old_method_keys.add(key)
 
             new_method = new_method_map.get(key)
 
@@ -711,31 +688,11 @@ def compare_public_apis(old_api, new_api):
 
                 breaking_changes.append(finding)
 
-        # ------------------------------------------
-        # CASE 3: NEW METHODS
-        # ------------------------------------------
-
-        for key, new_method in new_method_map.items():
-
-            if key not in old_method_keys:
-
-                breaking_changes.append({
-
-                    "class": class_name,
-
-                    "method": new_method["name"],
-
-                    "new_signature": new_method["signature"],
-
-                    "new_descriptor": new_method["descriptor"],
-
-                    "change_type": "method_added",
-
-                    "source_type": "api_comparison",
-
-                    "verified": True
-
-                })
+    # ----------------------------------------------
+    # ADDED METHODS
+    # ----------------------------------------------
+    # Intentionally excluded from breaking_changes.
+    # Adding methods is generally backward-compatible.
 
     return breaking_changes
 
@@ -753,31 +710,27 @@ def verify_api_change(
     """
     Download two Maven versions and compare their public APIs.
 
-    Returns a list of detected API changes.
+    Returns potential breaking API changes.
     """
 
     try:
 
-        # Download old version
         old_jar = download_maven_artifact(
             group_id,
             artifact_id,
             old_version
         )
 
-        # Download new version
         new_jar = download_maven_artifact(
             group_id,
             artifact_id,
             new_version
         )
 
-        # Extract public APIs
         old_api = extract_public_api(old_jar)
 
         new_api = extract_public_api(new_jar)
 
-        # Compare APIs
         changes = compare_public_apis(
             old_api,
             new_api
@@ -794,3 +747,121 @@ def verify_api_change(
         raise ApiVerificationError(
             f"API verification failed: {error}"
         ) from error
+        
+        
+# ==================================================
+# TEST 11: DETECT RETURN TYPE CHANGE
+# ==================================================
+
+def test_detect_return_type_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public java.lang.String getData();",
+            "descriptor": "()Ljava/lang/String;"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public java.lang.Integer getData();",
+            "descriptor": "()Ljava/lang/Integer;"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_category"] == "method_removed"
+
+
+# ==================================================
+# TEST 12: DETECT PARAMETER TYPE CHANGE
+# ==================================================
+
+def test_detect_parameter_type_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData(java.lang.String);",
+            "descriptor": "(Ljava/lang/String;)V"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData(java.lang.Integer);",
+            "descriptor": "(Ljava/lang/Integer;)V"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_category"] == "method_removed"
+
+
+# ==================================================
+# TEST 13: DETECT THROWS CLAUSE CHANGE
+# ==================================================
+
+def test_detect_throws_clause_change():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData() throws java.io.IOException;",
+            "descriptor": "()V"
+        }]
+    }
+
+    new_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData() throws java.sql.SQLException;",
+            "descriptor": "()V"
+        }]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 1
+    assert changes[0]["change_type"] == "throws_changed"
+
+
+# ==================================================
+# TEST 14: NEW OVERLOADED METHOD IS NOT BREAKING
+# ==================================================
+
+def test_added_overloaded_method_is_not_breaking():
+
+    old_api = {
+        "Example": [{
+            "name": "getData",
+            "signature": "public void getData();",
+            "descriptor": "()V"
+        }]
+    }
+
+    new_api = {
+        "Example": [
+            {
+                "name": "getData",
+                "signature": "public void getData();",
+                "descriptor": "()V"
+            },
+            {
+                "name": "getData",
+                "signature": "public void getData(java.lang.String);",
+                "descriptor": "(Ljava/lang/String;)V"
+            }
+        ]
+    }
+
+    changes = compare_public_apis(old_api, new_api)
+
+    assert len(changes) == 0

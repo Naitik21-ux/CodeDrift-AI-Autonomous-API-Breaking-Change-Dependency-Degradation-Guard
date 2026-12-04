@@ -2,6 +2,9 @@ import json
 import os
 import re
 
+from app.services.api_verifier import verify_api_change
+
+
 from app.services.risk_analyzer import analyze_risks
 
 
@@ -324,5 +327,203 @@ def detect_breaking_changes(
                         )
 
                     })
+                    
+
 
     return analyze_risks(findings)
+
+# --------------------------------------------------
+# REAL API BREAKING CHANGE DETECTION
+# --------------------------------------------------
+
+def detect_verified_api_changes(
+    repo_path,
+    group_id,
+    artifact_id,
+    old_version,
+    new_version
+):
+    """
+    Compare actual Maven APIs and verify whether
+    the scanned repository uses affected APIs.
+    """
+
+    # 1. Compare actual Maven library versions
+    api_changes = verify_api_change(
+        group_id,
+        artifact_id,
+        old_version,
+        new_version
+    )
+
+    verified_findings = []
+
+    # 2. Collect Java repository files
+    java_files = []
+
+    for root, directories, filenames in os.walk(repo_path):
+
+        directories[:] = [
+            directory
+            for directory in directories
+            if directory not in IGNORED_DIRECTORIES
+        ]
+
+        for filename in filenames:
+
+            if filename.endswith(".java"):
+
+                java_files.append(
+                    os.path.join(root, filename)
+                )
+
+    # 3. Check each detected API change
+    for change in api_changes:
+
+        finding = dict(change)
+
+        method = change.get("method")
+        class_name = change.get("class", "")
+
+        usage_evidence = []
+
+        # ------------------------------------------
+        # METHOD USAGE VERIFICATION
+        # ------------------------------------------
+
+        if method:
+
+            for file_path in java_files:
+
+                try:
+
+                    with open(
+                        file_path,
+                        "r",
+                        encoding="utf-8"
+                    ) as file:
+
+                        source = file.read()
+
+                except (OSError, UnicodeDecodeError):
+
+                    continue
+
+                matches = find_method_calls(
+                    source,
+                    method
+                )
+
+                relative_path = os.path.relpath(
+                    file_path,
+                    repo_path
+                )
+
+                for match in matches:
+
+                    line_number = (
+                        source.count(
+                            "\n",
+                            0,
+                            match.start()
+                        ) + 1
+                    )
+
+                    usage_evidence.append({
+
+                        "file": relative_path,
+
+                        "line": line_number,
+
+                        "method": method
+
+                    })
+
+        # ------------------------------------------
+        # CLASS USAGE VERIFICATION
+        # ------------------------------------------
+
+        elif change.get("change_type") == "class_removed":
+
+            simple_class_name = class_name.split(".")[-1]
+
+            class_pattern = re.compile(
+                rf"\b{re.escape(simple_class_name)}\b"
+            )
+
+            for file_path in java_files:
+
+                try:
+
+                    with open(
+                        file_path,
+                        "r",
+                        encoding="utf-8"
+                    ) as file:
+
+                        source = file.read()
+
+                except (OSError, UnicodeDecodeError):
+
+                    continue
+
+                code = mask_java_non_code(source)
+
+                matches = class_pattern.finditer(code)
+
+                relative_path = os.path.relpath(
+                    file_path,
+                    repo_path
+                )
+
+                for match in matches:
+
+                    line_number = (
+                        source.count(
+                            "\n",
+                            0,
+                            match.start()
+                        ) + 1
+                    )
+
+                    usage_evidence.append({
+
+                        "file": relative_path,
+
+                        "line": line_number,
+
+                        "class": simple_class_name
+
+                    })
+
+        # ------------------------------------------
+        # BUILD FINAL FINDING
+        # ------------------------------------------
+
+        finding.update({
+
+            "library": artifact_id,
+
+            "group_id": group_id,
+
+            "artifact_id": artifact_id,
+
+            "old_version": old_version,
+
+            "new_version": new_version,
+
+            "api_verified": True,
+
+            "usage_verified": len(usage_evidence) > 0,
+
+            "usage_evidence": usage_evidence,
+
+            "source_type": "api_comparison",
+
+            "verified": True
+
+        })
+
+        verified_findings.append(finding)
+
+    return verified_findings
