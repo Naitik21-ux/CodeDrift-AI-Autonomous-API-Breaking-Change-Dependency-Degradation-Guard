@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -58,6 +57,36 @@ class ScanRequest(BaseModel):
 
 
 # --------------------------------------------------
+# Add Dependency Context To Findings
+# --------------------------------------------------
+
+def enrich_findings(
+    detected_findings,
+    dependency,
+    library,
+    old_version,
+    new_version,
+):
+    enriched_findings = []
+
+    for finding in detected_findings:
+
+        enriched = dict(finding)
+
+        enriched.update({
+            "library": library,
+            "group_id": dependency.get("group_id"),
+            "artifact_id": dependency.get("artifact_id"),
+            "old_version": old_version,
+            "new_version": new_version,
+        })
+
+        enriched_findings.append(enriched)
+
+    return enriched_findings
+
+
+# --------------------------------------------------
 # Home Route
 # --------------------------------------------------
 
@@ -79,19 +108,13 @@ def scan(data: ScanRequest):
     try:
 
         # 1. Clone GitHub repository
-        repo_path = clone_repository(
-            data.repo_url
-        )
+        repo_path = clone_repository(data.repo_url)
 
         # 2. Scan repository files
-        files = scan_repository(
-            repo_path
-        )
+        files = scan_repository(repo_path)
 
         # 3. Detect project type
-        project_type = detect_project_type(
-            files
-        )
+        project_type = detect_project_type(files)
 
         # 4. Extract dependencies
         dependencies = analyze_dependencies(
@@ -114,19 +137,35 @@ def scan(data: ScanRequest):
             and data.new_version
         ):
 
-            matching_dependency = any(
-                dependency.get("artifact_id") == data.library
-                and dependency.get("version") == data.old_version
-                for dependency in dependencies
+            matching_dependency = next(
+                (
+                    dependency
+                    for dependency in dependencies
+                    if (
+                        dependency.get("artifact_id") == data.library
+                        and dependency.get("version") == data.old_version
+                    )
+                ),
+                None
             )
 
             if matching_dependency:
 
-                findings = detect_breaking_changes(
+                detected = detect_breaking_changes(
                     repo_path,
                     data.library,
                     data.old_version,
                     data.new_version,
+                )
+
+                findings.extend(
+                    enrich_findings(
+                        detected,
+                        matching_dependency,
+                        data.library,
+                        data.old_version,
+                        data.new_version,
+                    )
                 )
 
         # --------------------------------------------------
@@ -137,13 +176,9 @@ def scan(data: ScanRequest):
 
             for dependency in dependencies:
 
-                artifact_id = dependency.get(
-                    "artifact_id"
-                )
-
-                current_version = dependency.get(
-                    "version"
-                )
+                artifact_id = dependency.get("artifact_id")
+                group_id = dependency.get("group_id")
+                current_version = dependency.get("version")
 
                 # Skip dependencies without Maven coordinates
                 if not artifact_id or not current_version:
@@ -151,38 +186,46 @@ def scan(data: ScanRequest):
 
                 for rule in rules:
 
-                    rule_artifact = rule.get(
-                        "artifact_id"
-                    )
-
-                    rule_old_version = rule.get(
-                        "old_version"
-                    )
+                    rule_artifact = rule.get("artifact_id")
+                    rule_group = rule.get("group_id")
+                    rule_old_version = rule.get("old_version")
 
                     # Match dependency against known rule
                     if (
                         rule_artifact == artifact_id
                         and rule_old_version == current_version
+                        and (
+                            not rule_group
+                            or rule_group == group_id
+                        )
                     ):
+
+                        library = rule["library"]
+                        old_version = rule["old_version"]
+                        new_version = rule["new_version"]
 
                         detected = detect_breaking_changes(
                             repo_path,
-                            rule["library"],
-                            rule["old_version"],
-                            rule["new_version"],
+                            library,
+                            old_version,
+                            new_version,
                         )
 
                         findings.extend(
-                            detected
+                            enrich_findings(
+                                detected,
+                                dependency,
+                                library,
+                                old_version,
+                                new_version,
+                            )
                         )
 
         # --------------------------------------------------
         # 8. Analyze Risk Levels
         # --------------------------------------------------
 
-        findings = analyze_risks(
-            findings
-        )
+        findings = analyze_risks(findings)
 
         # --------------------------------------------------
         # 9. Calculate Risk Summary
@@ -196,10 +239,7 @@ def scan(data: ScanRequest):
 
         for finding in findings:
 
-            risk = finding.get(
-                "risk",
-                "LOW"
-            )
+            risk = finding.get("risk", "LOW")
 
             if risk in risk_summary:
                 risk_summary[risk] += 1

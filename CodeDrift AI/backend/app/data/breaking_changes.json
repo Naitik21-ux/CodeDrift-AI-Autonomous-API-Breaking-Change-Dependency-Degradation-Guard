@@ -14,6 +14,6 @@
       "description": "The getName method was removed in version 2.0.0.",
       "source_type": "mock_rule",
       "verified": false
-    }
+    } 
   ]
 }

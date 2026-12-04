@@ -1,7 +1,6 @@
-
 def calculate_risk(finding):
     """
-    Assign a risk level based on the type of breaking change.
+    Assign risk based on the type of API change.
     """
 
     change_type = finding.get(
@@ -9,25 +8,32 @@ def calculate_risk(finding):
         ""
     ).lower()
 
+    # HIGH RISK: Potentially breaking API changes
     if change_type in [
         "removed",
+        "class_removed",
         "signature_changed",
-        "parameter_changed"
+        "parameter_changed",
+        "modifier_changed"
     ]:
         return "HIGH"
 
+    # MEDIUM RISK: Potential compatibility concerns
     if change_type in [
         "deprecated",
-        "behavior_changed"
+        "behavior_changed",
+        "throws_changed",
+        "generic_signature_changed"
     ]:
         return "MEDIUM"
 
+    # LOW RISK: Additions and other non-breaking changes
     return "LOW"
 
 
 def analyze_risks(findings):
     """
-    Add a risk level to every breaking-change finding.
+    Add a risk level to every finding.
     """
 
     analyzed_findings = []

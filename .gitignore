@@ -1,0 +1,30 @@
+
+Test-repo/
+
+# Python virtual environments
+.venv/
+venv/
+backend/.venv/
+backend/venv/
+
+# Test repository
+Test-repo/
+CodeDrift AI/Test-repo/
+
+
+# CodeDrift Maven cache
+CodeDrift AI/backend/.cache/
+
+# Python cache
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Node dependencies
+node_modules/
+dist/
