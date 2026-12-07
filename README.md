@@ -335,6 +335,7 @@ operations and Java API inspection can run in the hosted environment.
 
 **Naitik Agarwal**\
 **Karan Dubey**\
+**Preksha Agarwal**\
 B.Tech -- Artificial Intelligence and Machine Learning\
 GLA University, Mathura
 
