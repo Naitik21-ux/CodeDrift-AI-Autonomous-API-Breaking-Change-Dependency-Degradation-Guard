@@ -1,107 +1,348 @@
 # CodeDrift AI
-**Autonomous API Breaking-Change & Dependency Degradation Guard**
 
-CodeDrift AI is a local development MVP that compares two Git references in a public GitHub repository and reports potential Python API signature changes and dependency manifest changes. A React dashboard displays findings, severity, scores, recommendations, and changed files.
+### Autonomous API Breaking-Change & Dependency Degradation Guard
 
-> This is a rule-based prototype, not a guarantee of compatibility. Findings must be reviewed and validated with project tests and release notes. The current API signature analyzer targets public Python functions and class methods. Dependency parsing is intentionally lightweight.
+CodeDrift AI is a web-based tool that scans a GitHub repository,
+identifies project dependencies, checks for potential breaking changes,
+and presents the findings with risk classifications in an interactive
+dashboard.
 
-## Features
-- Clone a public GitHub repository over HTTPS.
-- Compare baseline and current refs (defaults: `HEAD~1` and `HEAD`).
-- Detect removed public Python functions, removed positional parameters, newly required parameters, and changed return annotations.
-- Compare dependency declarations in `requirements.txt`, `pyproject.toml` (basic PEP 621), `package.json`, Maven `pom.xml`, and simple Gradle declarations.
-- Rank findings as HIGH, MEDIUM, or LOW and show a rule-based risk score.
-- React/Vite dashboard with findings filters, expandable recommendations, and changed-file list.
-- No API key is needed for this MVP; AI-generated explanations are not yet connected.
+The goal is to help developers understand the possible impact of
+dependency updates before they introduce compatibility problems into an
+application.
 
-## Requirements
-- Python 3.11 or 3.12 recommended
-- Node.js LTS and npm
-- Git installed and available on PATH
-- Internet access to clone public GitHub repositories and install packages
+## Live Demo
 
-## Windows setup
+-   **Frontend:**
+    https://codedrift-ai-autonomous-api-breakin.vercel.app/
+-   **Backend API:** https://codedrift-ai-backend.onrender.com
+-   **API documentation (Swagger):**
+    https://codedrift-ai-backend.onrender.com/docs
 
-Open the project root in VS Code. Use two separate terminals.
+> **Note:** The backend is hosted on Render's free instance. After a
+> period of inactivity, its first request may take longer while the
+> service starts.
 
-### 1. Backend
-```powershell
-cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+## Key Features
+
+-   **GitHub repository scanning:** Submit a repository URL for
+    analysis.
+-   **Dependency extraction:** Detect project information and extract
+    supported dependencies from repository files.
+-   **Breaking-change detection:** Check dependencies against the
+    breaking-change rules available in the project.
+-   **Maven API verification:** For supported Java Maven artifacts,
+    compare compiled public APIs across two versions.
+-   **Risk analysis:** Classify detected findings into High, Medium, and
+    Low risk levels.
+-   **Verification status:** Distinguish findings checked against actual
+    library APIs from rule-based or mock findings.
+-   **Dashboard:** View dependency information, findings, risk
+    summaries, and scan results.
+-   **Scan history and reporting:** Review previous scans and use the
+    available report functionality.
+
+### How Maven API verification works
+
+For a supported Maven dependency, CodeDrift AI can retrieve the selected
+old and new artifact versions from Maven Central, inspect their compiled
+Java APIs, and compare the results.
+
+The backend uses Java's `javap` utility to inspect public and protected
+API information. This helps identify changes such as removed classes,
+removed methods, and certain signature changes.
+
+**Verification coverage is currently limited to the Maven workflow
+implemented in this project.** Not every dependency or finding is
+necessarily verified against a compiled API.
+
+## Technology Stack
+
+  Component                   Technologies
+  --------------------------- -------------------------
+  Frontend                    React, TypeScript, Vite
+  Backend                     Python, FastAPI
+  Repository operations       Git, GitPython
+  Java API inspection         Java JDK, `javap`
+  Java dependency artifacts   Maven Central
+  Containerization            Docker
+  Frontend hosting            Vercel
+  Backend hosting             Render
+
+## System Workflow
+
+``` text
+User submits GitHub repository URL
+                |
+                v
+         React frontend
+                |
+                v
+          FastAPI backend
+                |
+                v
+       Clone and inspect repository
+                |
+                v
+      Detect project type and extract
+              dependencies
+                |
+                v
+       Breaking-change detection
+                |
+                v
+    Maven API verification (supported
+       Java dependencies, when used)
+                |
+                v
+           Risk analysis
+                |
+                v
+      Results returned to frontend
+                |
+                v
+       Dashboard and scan history
 ```
 
-If `py -3.12` is unavailable, install Python 3.12 from https://www.python.org/downloads/ and retry. The commands use the virtual environment's Python directly to avoid PowerShell activation-policy issues.
+## Project Structure
 
-Backend health check: http://127.0.0.1:8000/health
-API docs: http://127.0.0.1:8000/docs
+The main project directory is organized approximately as follows:
 
-### 2. Frontend
-In a second terminal, from the project root:
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-Open the local URL printed by Vite (normally http://127.0.0.1:5173).
-
-## How to scan
-1. Enter a public GitHub HTTPS URL, such as `https://github.com/pallets/flask`.
-2. Keep baseline ref `HEAD~1` and current ref `HEAD` to compare the latest commit with its parent.
-3. Click **Analyze changes**.
-4. Filter findings by severity and expand each recommendation.
-
-A repository needs at least two available commits for the default refs. If a ref cannot be resolved in the shallow clone, use a branch, tag, or commit available in the cloned history. Private repositories are not supported in this version.
-
-## API
-- `GET /` — service info
-- `GET /health` — health check
-- `POST /scan` — clone and analyze a repository
-
-Example request:
-```json
-{
-  "repo_url": "https://github.com/pallets/flask",
-  "base_ref": "HEAD~1",
-  "head_ref": "HEAD"
-}
-```
-
-## Project structure
-```text
-CodeDrift-AI/
+``` text
+CodeDrift AI/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py
 │   │   └── services/
-│   │       ├── analyzer.py
-│   │       └── github_service.py
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── index.html
-│   └── package.json
-└── README.md
+│   │       ├── api_verifier.py
+│   │       └── breaking_change_detector.py
+│   ├── requirements.txt
+│   ├── Dockerfile
+│   └── test_api_verifier.py
+│
+└── frontend/
+    ├── src/
+    │   └── services/
+    │       └── api.ts
+    ├── package.json
+    ├── package-lock.json
+    └── ...
 ```
 
-## Limitations and next steps
-- Only public GitHub HTTPS repositories are supported; no GitHub App or token-based private repo access.
-- Python AST analysis is heuristic and does not resolve import graphs or runtime behavior.
-- Dependency parsers are lightweight; lockfile resolution and transitive dependency analysis are not implemented.
-- Risk scores are rule weights, not probabilities.
-- AI explanations, authentication, persistent scan history, CI integration, and production hardening are future work.
-- Before exposing this service publicly, add authentication, rate limiting, clone-size/time limits, stronger network egress controls, and isolated workers. Do not deploy the development server as-is.
+## Run Locally
 
+### Prerequisites
 
-## Run unit tests
-From the project root:
-```powershell
+Install the following:
+
+-   Python 3.11
+-   Node.js and npm
+-   Git
+-   A Java JDK that provides the `javap` command (required for Maven API
+    verification)
+
+### 1. Clone the repository
+
+``` bash
+git clone https://github.com/Naitik21-ux/CodeDrift-AI-Autonomous-API-Breaking-Change-Dependency-Degradation-Guard.git
+cd "CodeDrift AI"
+```
+
+If your repository checkout contains the project inside a parent
+directory, first change into the `CodeDrift AI` directory before running
+the commands below.
+
+### 2. Start the backend
+
+Open a terminal in the `backend` directory:
+
+``` bash
 cd backend
-$env:PYTHONPATH = "."
-python -m unittest discover -s tests -v
 ```
+
+Create and activate a virtual environment.
+
+**Windows PowerShell:**
+
+``` powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+
+``` bash
+python3 -m venv venv
+source venv/bin/activate
+```
+
+Install Python dependencies:
+
+``` bash
+pip install -r requirements.txt
+```
+
+Make sure Git and Java are available in your terminal:
+
+``` bash
+git --version
+java -version
+javap -version
+```
+
+If `java` or `javap` is not recognized, install a JDK and configure
+`JAVA_HOME` and your system `PATH`.
+
+Start FastAPI:
+
+``` bash
+uvicorn app.main:app --reload --port 8000
+```
+
+The backend should now be available at:
+
+-   Health endpoint: http://localhost:8000/
+-   Swagger API documentation: http://localhost:8000/docs
+
+### 3. Start the frontend
+
+Open a second terminal in the `frontend` directory:
+
+``` bash
+cd frontend
+npm install
+```
+
+Create a `.env.local` file in the frontend directory:
+
+``` env
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+Start the Vite development server:
+
+``` bash
+npm run dev
+```
+
+Open the local URL printed by Vite in your terminal (commonly
+http://localhost:5173).
+
+### 4. Build the frontend
+
+To create a production build:
+
+``` bash
+npm run build
+```
+
+Vite generates the production files in the `dist` directory.
+
+## API Overview
+
+The backend currently exposes the following main endpoints:
+
+  Method   Endpoint   Purpose
+  -------- ---------- ---------------------------------------------------
+  `GET`    `/`        Backend health check
+  `POST`   `/scan`    Scan a GitHub repository and analyze dependencies
+
+The scan endpoint accepts a repository URL and can also accept optional
+dependency comparison details:
+
+``` json
+{
+  "repo_url": "https://github.com/owner/repository",
+  "library": "org.apache.commons:commons-lang3",
+  "old_version": "3.14.0",
+  "new_version": "3.15.0"
+}
+```
+
+The `library`, `old_version`, and `new_version` fields are optional.
+They are used when requesting a specific dependency-version comparison
+supported by the backend.
+
+For the full interactive API schema, run the backend and open `/docs`.
+
+## Testing
+
+Run the backend test suite from the backend directory:
+
+``` bash
+python -m pytest -v
+```
+
+The project has previously passed **24 backend tests** in the
+development environment. Run the test suite in your current environment
+to confirm its status after any changes.
+
+## Deployment
+
+The current live deployment uses:
+
+-   **Frontend:** Vercel
+-   **Backend:** Render
+-   **Backend container:** Docker
+
+### Frontend environment variable
+
+Configure this variable in the Vercel project settings:
+
+``` env
+VITE_API_BASE_URL=https://codedrift-ai-backend.onrender.com
+```
+
+### Backend environment variable
+
+Configure the frontend origin in the Render service environment:
+
+``` env
+FRONTEND_URL=https://codedrift-ai-autonomous-api-breakin.vercel.app
+```
+
+The backend uses this value in its CORS configuration to allow requests
+from the deployed frontend.
+
+The backend Docker image installs Git and a Java JDK so repository
+operations and Java API inspection can run in the hosted environment.
+
+## Current Scope and Limitations
+
+-   API-level verification is implemented for the supported Maven
+    artifact workflow; it is not a universal verifier for every language
+    or package manager.
+-   Detection coverage depends on the dependency formats and
+    breaking-change rules supported by the current implementation.
+-   Some findings may be rule-based or mock findings rather than
+    independently verified API changes. The dashboard's verification
+    status should be used to distinguish them.
+-   The Render free instance may sleep when inactive, which can make the
+    first request slower.
+-   The hosted service should be tested with the target repository and
+    dependency versions before relying on its results.
+
+## Future Enhancements
+
+-   Add support for more package ecosystems and programming languages.
+-   Expand API compatibility checks and breaking-change rule coverage.
+-   Integrate repository checks into CI/CD pipelines.
+-   Add continuous dependency monitoring.
+-   Improve scan history persistence and reporting.
+-   Explore deeper AI-assisted analysis of dependency changes.
+
+## Contributors
+
+**Naitik Agarwal**\
+B.Tech -- Artificial Intelligence and Machine Learning\
+GLA University, Mathura
+
+## Project Links
+
+-   [GitHub
+    Repository](https://github.com/Naitik21-ux/CodeDrift-AI-Autonomous-API-Breaking-Change-Dependency-Degradation-Guard)
+-   [Live
+    Application](https://codedrift-ai-autonomous-api-breakin.vercel.app/)
+-   [Backend API](https://codedrift-ai-backend.onrender.com)
+-   [Swagger
+    Documentation](https://codedrift-ai-backend.onrender.com/docs)
