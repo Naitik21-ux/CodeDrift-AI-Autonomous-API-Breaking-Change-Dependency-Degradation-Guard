@@ -333,8 +333,8 @@ operations and Java API inspection can run in the hosted environment.
 
 ## Contributors
 
-**Naitik Agarwal
-Karan Dubey**\
+**Naitik Agarwal**\
+**Karan Dubey**\
 B.Tech -- Artificial Intelligence and Machine Learning\
 GLA University, Mathura
 
