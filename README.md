@@ -348,3 +348,6 @@ GLA University, Mathura
 -   [Backend API](https://codedrift-ai-backend.onrender.com)
 -   [Swagger
     Documentation](https://codedrift-ai-backend.onrender.com/docs)
+
+
+CodeDrinft AI also has a test repo for testing prupose
