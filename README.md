@@ -2,7 +2,10 @@
 
 ### Autonomous API Breaking-Change & Dependency Degradation Guard
 
-
+CodeDrift AI is a web-based tool that scans a GitHub repository,
+identifies project dependencies, checks for potential breaking changes,
+and presents the findings with risk classifications in an interactive
+dashboard.
 
 The goal is to help developers understand the possible impact of
 dependency updates before they introduce compatibility problems into an
