@@ -1,3 +1,4 @@
+from marshal import version
 import os
 import re
 import shutil
@@ -44,15 +45,23 @@ def download_maven_artifact(group_id, artifact_id, version):
             "Group ID, Artifact ID and version are required."
         )
 
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", group_id):
+    # Validate Maven group ID segments
+    if not re.fullmatch(
+        r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*",
+        group_id
+    ):
         raise ApiVerificationError("Invalid Maven group ID.")
 
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", artifact_id):
+    # Validate artifact ID
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", artifact_id):
         raise ApiVerificationError("Invalid Maven artifact ID.")
 
-    if not re.fullmatch(r"[A-Za-z0-9_.+-]+", version):
+    # Validate Maven version
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_.+-]+", version)
+        or version in {".", ".."}
+    ):
         raise ApiVerificationError("Invalid Maven version.")
-
     CACHE_DIRECTORY.mkdir(
         parents=True,
         exist_ok=True
